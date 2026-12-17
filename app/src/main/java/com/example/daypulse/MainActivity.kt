@@ -1,17 +1,16 @@
 package com.example.daypulse
 
+import android.app.TimePickerDialog
 import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -24,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -34,6 +34,8 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.temporal.WeekFields
+import java.util.Locale
 
 enum class AppThemeMode(val label: String) {
     DEFAULT("Default"),
@@ -41,18 +43,47 @@ enum class AppThemeMode(val label: String) {
     DARK("Dark")
 }
 
-private fun getItemColor(name: String): Color = when (name) {
-    // Habits
+private val DefaultHabits = listOf("Workout", "Read", "Meditate", "Water")
+private val DefaultTags = listOf("Headache", "Great Mood", "Tired", "Sick")
+
+private val CustomPalette = listOf(
+    Color(0xFF00BCD4), // Cyan
+    Color(0xFF8BC34A), // Light Green
+    Color(0xFFFF5722), // Deep Orange
+    Color(0xFF673AB7), // Deep Purple
+    Color(0xFF3F51B5), // Indigo
+    Color(0xFF795548)  // Brown
+)
+
+private fun getItemColor(name: String): Color = when (name.trim()) {
+    // Default Habits
     "Workout" -> Color(0xFFFF9800)    // Orange
     "Read" -> Color(0xFF9C27B0)       // Purple
     "Meditate" -> Color(0xFF4CAF50)   // Green
     "Water" -> Color(0xFF2196F3)      // Blue
-    // Symptoms / Mood
+    // Default Symptoms / Mood
     "Headache" -> Color(0xFFE53935)   // Red
     "Great Mood" -> Color(0xFF009688) // Teal
     "Tired" -> Color(0xFFFFC107)      // Amber
     "Sick" -> Color(0xFFE91E63)       // Pink
-    else -> Color(0xFF607D8B)
+    else -> {
+        val idx = kotlin.math.abs(name.hashCode()) % CustomPalette.size
+        CustomPalette[idx]
+    }
+}
+
+private fun getItemIcon(name: String): ImageVector = when (name.trim().lowercase()) {
+    "workout", "gym", "run", "running", "exercise" -> Icons.Default.FitnessCenter
+    "read", "reading", "book" -> Icons.Default.MenuBook
+    "meditate", "meditation", "yoga" -> Icons.Default.SelfImprovement
+    "water", "hydrate", "drink" -> Icons.Default.WaterDrop
+    "headache", "migraine", "pain" -> Icons.Default.Warning
+    "great mood", "happy", "good" -> Icons.Default.SentimentVerySatisfied
+    "tired", "sleepy", "fatigue" -> Icons.Default.Bedtime
+    "sick", "fever", "cold" -> Icons.Default.MedicalServices
+    "fasting", "diet" -> Icons.Default.Restaurant
+    "hiking", "walk" -> Icons.Default.DirectionsWalk
+    else -> Icons.Default.Label
 }
 
 private val GreenLightColorScheme = lightColorScheme(
@@ -108,9 +139,32 @@ class MainActivity : ComponentActivity() {
                         .getOrDefault(AppThemeMode.DEFAULT)
                 )
             }
-            var showWeekdays by remember {
-                mutableStateOf(prefs.getBoolean("show_weekdays", true))
+            var showWeekdays by remember { mutableStateOf(prefs.getBoolean("show_weekdays", true)) }
+            var showWeekNumbers by remember { mutableStateOf(prefs.getBoolean("show_week_numbers", false)) }
+
+            var customHabits by remember {
+                val saved = prefs.getString("custom_habits", "") ?: ""
+                mutableStateOf(saved.split("|").filter { it.isNotBlank() })
             }
+            var customTags by remember {
+                val saved = prefs.getString("custom_tags", "") ?: ""
+                mutableStateOf(saved.split("|").filter { it.isNotBlank() })
+            }
+
+            // Which 4 are visible on the main screen
+            var visibleHabits by remember {
+                val saved = prefs.getString("visible_habits", "") ?: ""
+                val list = saved.split("|").filter { it.isNotBlank() }
+                mutableStateOf(if (list.isEmpty()) DefaultHabits else list.take(4))
+            }
+            var visibleTags by remember {
+                val saved = prefs.getString("visible_tags", "") ?: ""
+                val list = saved.split("|").filter { it.isNotBlank() }
+                mutableStateOf(if (list.isEmpty()) DefaultTags else list.take(4))
+            }
+
+            val allHabits = (DefaultHabits + customHabits).distinct()
+            val allTags = (DefaultTags + customTags).distinct()
 
             val colorScheme = when (themeMode) {
                 AppThemeMode.DEFAULT -> DefaultLightColorScheme
@@ -123,14 +177,59 @@ class MainActivity : ComponentActivity() {
                     DayPulseApp(
                         dao = db.logDao(),
                         showWeekdays = showWeekdays,
-                        onShowWeekdaysChange = { enabled ->
-                            showWeekdays = enabled
-                            prefs.edit().putBoolean("show_weekdays", enabled).apply()
+                        onShowWeekdaysChange = {
+                            showWeekdays = it
+                            prefs.edit().putBoolean("show_weekdays", it).apply()
+                        },
+                        showWeekNumbers = showWeekNumbers,
+                        onShowWeekNumbersChange = {
+                            showWeekNumbers = it
+                            prefs.edit().putBoolean("show_week_numbers", it).apply()
                         },
                         themeMode = themeMode,
-                        onThemeModeChange = { mode ->
-                            themeMode = mode
-                            prefs.edit().putString("theme_mode", mode.name).apply()
+                        onThemeModeChange = {
+                            themeMode = it
+                            prefs.edit().putString("theme_mode", it.name).apply()
+                        },
+                        allHabits = allHabits,
+                        visibleHabits = visibleHabits,
+                        onAddHabit = { name ->
+                            val clean = name.trim()
+                            if (clean.isNotEmpty() && !allHabits.contains(clean)) {
+                                val updated = customHabits + clean
+                                customHabits = updated
+                                prefs.edit().putString("custom_habits", updated.joinToString("|")).apply()
+                            }
+                        },
+                        onToggleVisibleHabit = { name ->
+                            val updated = if (visibleHabits.contains(name)) {
+                                if (visibleHabits.size > 1) visibleHabits - name else visibleHabits
+                            } else {
+                                if (visibleHabits.size < 4) visibleHabits + name
+                                else visibleHabits.drop(1) + name
+                            }
+                            visibleHabits = updated
+                            prefs.edit().putString("visible_habits", updated.joinToString("|")).apply()
+                        },
+                        allTags = allTags,
+                        visibleTags = visibleTags,
+                        onAddTag = { name ->
+                            val clean = name.trim()
+                            if (clean.isNotEmpty() && !allTags.contains(clean)) {
+                                val updated = customTags + clean
+                                customTags = updated
+                                prefs.edit().putString("custom_tags", updated.joinToString("|")).apply()
+                            }
+                        },
+                        onToggleVisibleTag = { name ->
+                            val updated = if (visibleTags.contains(name)) {
+                                if (visibleTags.size > 1) visibleTags - name else visibleTags
+                            } else {
+                                if (visibleTags.size < 4) visibleTags + name
+                                else visibleTags.drop(1) + name
+                            }
+                            visibleTags = updated
+                            prefs.edit().putString("visible_tags", updated.joinToString("|")).apply()
                         }
                     )
                 }
@@ -144,8 +243,18 @@ fun DayPulseApp(
     dao: DailyLogDao,
     showWeekdays: Boolean,
     onShowWeekdaysChange: (Boolean) -> Unit,
+    showWeekNumbers: Boolean,
+    onShowWeekNumbersChange: (Boolean) -> Unit,
     themeMode: AppThemeMode,
-    onThemeModeChange: (AppThemeMode) -> Unit
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    allHabits: List<String>,
+    visibleHabits: List<String>,
+    onAddHabit: (String) -> Unit,
+    onToggleVisibleHabit: (String) -> Unit,
+    allTags: List<String>,
+    visibleTags: List<String>,
+    onAddTag: (String) -> Unit,
+    onToggleVisibleTag: (String) -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var currentMonth by remember { mutableStateOf(YearMonth.now()) }
@@ -172,24 +281,14 @@ fun DayPulseApp(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
                     icon = { Icon(Icons.Default.CalendarMonth, null) },
-                    label = {
-                        Text(
-                            "Log",
-                            fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
+                    label = { Text("Log", fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Normal) },
                     colors = navColors
                 )
                 NavigationBarItem(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
                     icon = { Icon(Icons.Default.BarChart, null) },
-                    label = {
-                        Text(
-                            "Summary",
-                            fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
+                    label = { Text("Summary", fontWeight = if (selectedTab == 1) FontWeight.Bold else FontWeight.Medium) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = Color.White,
                         selectedTextColor = Color(0xFF2E7D32),
@@ -202,12 +301,7 @@ fun DayPulseApp(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
                     icon = { Icon(Icons.Default.Search, null) },
-                    label = {
-                        Text(
-                            "Search",
-                            fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
+                    label = { Text("Search", fontWeight = if (selectedTab == 2) FontWeight.Bold else FontWeight.Medium) },
                     colors = NavigationBarItemDefaults.colors(
                         selectedIconColor = Color.White,
                         selectedTextColor = Color(0xFF1565C0),
@@ -220,12 +314,7 @@ fun DayPulseApp(
                     selected = selectedTab == 3,
                     onClick = { selectedTab = 3 },
                     icon = { Icon(Icons.Default.Settings, null) },
-                    label = {
-                        Text(
-                            "Settings",
-                            fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal
-                        )
-                    },
+                    label = { Text("Settings", fontWeight = if (selectedTab == 3) FontWeight.Bold else FontWeight.Normal) },
                     colors = navColors
                 )
             }
@@ -239,6 +328,9 @@ fun DayPulseApp(
                     selectedDate = selectedDate,
                     monthLogs = monthLogs,
                     showWeekdays = showWeekdays,
+                    showWeekNumbers = showWeekNumbers,
+                    habitOptions = visibleHabits,
+                    tagOptions = visibleTags,
                     onMonthChange = { currentMonth = it },
                     onDateSelect = { selectedDate = it }
                 )
@@ -252,8 +344,18 @@ fun DayPulseApp(
                 3 -> SettingsScreen(
                     showWeekdays = showWeekdays,
                     onShowWeekdaysChange = onShowWeekdaysChange,
+                    showWeekNumbers = showWeekNumbers,
+                    onShowWeekNumbersChange = onShowWeekNumbersChange,
                     themeMode = themeMode,
-                    onThemeModeChange = onThemeModeChange
+                    onThemeModeChange = onThemeModeChange,
+                    allHabits = allHabits,
+                    visibleHabits = visibleHabits,
+                    onAddHabit = onAddHabit,
+                    onToggleVisibleHabit = onToggleVisibleHabit,
+                    allTags = allTags,
+                    visibleTags = visibleTags,
+                    onAddTag = onAddTag,
+                    onToggleVisibleTag = onToggleVisibleTag
                 )
             }
         }
@@ -267,14 +369,22 @@ fun CalendarLogScreen(
     selectedDate: LocalDate,
     monthLogs: List<DailyLog>,
     showWeekdays: Boolean,
+    showWeekNumbers: Boolean,
+    habitOptions: List<String>,
+    tagOptions: List<String>,
     onMonthChange: (YearMonth) -> Unit,
     onDateSelect: (LocalDate) -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val today = remember { LocalDate.now() }
+    val isFutureDate = selectedDate.isAfter(today)
+
     val dateKey = selectedDate.toString()
     val currentLog by dao.getLogFlow(dateKey).collectAsState(initial = null)
 
     var noteText by remember(dateKey, currentLog) { mutableStateOf(currentLog?.note ?: "") }
+    var reminderTime by remember(dateKey) { mutableStateOf("09:00") }
     var showSavedBanner by remember { mutableStateOf(false) }
 
     LaunchedEffect(showSavedBanner) {
@@ -287,30 +397,30 @@ fun CalendarLogScreen(
     val activeHabits = currentLog?.habitsCsv?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
     val activeTags = currentLog?.tagsCsv?.split(",")?.filter { it.isNotBlank() }?.toSet() ?: emptySet()
 
-    val habitOptions = listOf("Workout", "Read", "Meditate", "Water")
-    val tagOptions = listOf("Headache", "Great Mood", "Tired", "Sick")
-
-    // Map each dateKey to the list of colors for its logged habits + tags
     val dateColorsMap = remember(monthLogs) {
         monthLogs.associate { log ->
-            val items = (log.tagsCsv.split(",") + log.habitsCsv.split(","))
-                .filter { it.isNotBlank() }
-            val colors = items.map { getItemColor(it) }.distinct()
-            log.dateKey to colors
+            val items = (log.tagsCsv.split(",") + log.habitsCsv.split(",")).filter { it.isNotBlank() }
+            log.dateKey to items.map { getItemColor(it) }.distinct()
         }
     }
 
-    // Offset so the 1st of the month lands under the right S M T W T F S column
     val firstDayOfMonth = month.atDay(1)
-    val startOffset = firstDayOfMonth.dayOfWeek.value % 7 // Sunday = 0, Monday = 1, ..., Saturday = 6
-    val calendarCells: List<LocalDate?> = List(startOffset) { null } +
+    val startOffset = firstDayOfMonth.dayOfWeek.value % 7
+    val allCells: List<LocalDate?> = List(startOffset) { null } +
         (1..month.lengthOfMonth()).map { month.atDay(it) }
+    val rows = allCells.chunked(7).map { row ->
+        if (row.size < 7) row + List(7 - row.size) { null } else row
+    }
+    val weekFields = remember { WeekFields.of(Locale.getDefault()) }
+
+    val futureYellowBg = Color(0xFFFFF176)
+    val futureYellowText = Color(0xFF212121)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Month header
         Row(
@@ -318,7 +428,7 @@ fun CalendarLogScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = { onMonthChange(month.minusMonths(1)) }, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = { onMonthChange(month.minusMonths(1)) }, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Default.ChevronLeft, "Previous month")
             }
             Text(
@@ -326,14 +436,24 @@ fun CalendarLogScreen(
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold
             )
-            IconButton(onClick = { onMonthChange(month.plusMonths(1)) }, modifier = Modifier.size(36.dp)) {
+            IconButton(onClick = { onMonthChange(month.plusMonths(1)) }, modifier = Modifier.size(34.dp)) {
                 Icon(Icons.Default.ChevronRight, "Next month")
             }
         }
 
-        // Optional Weekday Header (S M T W T F S)
+        // Weekday Header (S M T W T F S)
         if (showWeekdays) {
-            Row(modifier = Modifier.fillMaxWidth()) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                if (showWeekNumbers) {
+                    Text(
+                        "Wk",
+                        modifier = Modifier.width(26.dp),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
                 listOf("S", "M", "T", "W", "T", "F", "S").forEach { label ->
                     Text(
                         text = label,
@@ -347,58 +467,80 @@ fun CalendarLogScreen(
             }
         }
 
-        // Compact Calendar Grid with color-coded dots
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(7),
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 190.dp, max = 240.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            userScrollEnabled = false
-        ) {
-            items(calendarCells) { day ->
-                if (day == null) {
-                    Spacer(modifier = Modifier.aspectRatio(1.1f))
-                } else {
-                    val isSelected = day == selectedDate
-                    val colors = dateColorsMap[day.toString()] ?: emptyList()
+        // Calendar Rows (supports Week Numbers + Yellow highlight for future dates)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            rows.forEach { week ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    if (showWeekNumbers) {
+                        val refDay = week.firstOrNull { it != null }
+                        val wkNum = refDay?.get(weekFields.weekOfWeekBasedYear())
+                        Text(
+                            text = wkNum?.let { "W$it" } ?: "",
+                            modifier = Modifier.width(26.dp),
+                            textAlign = TextAlign.Center,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    week.forEach { day ->
+                        if (day == null) {
+                            Spacer(modifier = Modifier.weight(1f).height(34.dp))
+                        } else {
+                            val isSelected = day == selectedDate
+                            val isFuture = day.isAfter(today)
+                            val colors = dateColorsMap[day.toString()] ?: emptyList()
 
-                    Box(
-                        modifier = Modifier
-                            .aspectRatio(1.1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.surfaceVariant
-                            )
-                            .clickable { onDateSelect(day) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(
-                                text = day.dayOfMonth.toString(),
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                fontSize = 12.sp
-                            )
-                            if (colors.isNotEmpty()) {
-                                Spacer(Modifier.height(2.dp))
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    colors.take(4).forEach { dotColor ->
-                                        Box(
-                                            modifier = Modifier
-                                                .size(5.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isSelected) Color.White else dotColor
+                            val bgColor = when {
+                                isSelected && isFuture -> Color(0xFFFBC02D) // Stronger yellow when selected
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                isFuture -> futureYellowBg.copy(alpha = 0.65f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            }
+                            val textColor = when {
+                                isFuture -> futureYellowText
+                                isSelected -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(bgColor)
+                                    .then(
+                                        if (isSelected) Modifier.border(
+                                            1.5.dp,
+                                            if (isFuture) Color(0xFFE65100) else MaterialTheme.colorScheme.primary,
+                                            RoundedCornerShape(8.dp)
+                                        ) else Modifier
+                                    )
+                                    .clickable { onDateSelect(day) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = day.dayOfMonth.toString(),
+                                        color = textColor,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected || isFuture) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                    if (colors.isNotEmpty()) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            colors.take(4).forEach { dotColor ->
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(4.dp)
+                                                        .clip(CircleShape)
+                                                        .background(if (isSelected && !isFuture) Color.White else dotColor)
                                                 )
-                                        )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -410,112 +552,170 @@ fun CalendarLogScreen(
 
         HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-        // Selected Date Title
-        Text(
-            "Log for ${selectedDate.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold
-        )
-
-        // Habits row with color indicators
-        Text("Habits", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            habitOptions.forEach { habit ->
-                val itemColor = getItemColor(habit)
-                val selected = activeHabits.contains(habit)
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        val updated = if (selected) activeHabits - habit else activeHabits + habit
-                        scope.launch {
-                            dao.saveLog(DailyLog(dateKey, updated.joinToString(","), activeTags.joinToString(","), noteText))
-                        }
-                    },
-                    leadingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) Color.White else itemColor)
+        if (isFutureDate) {
+            // Future Date Reminder UI
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFFFF8E1))
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.NotificationsActive, null, tint = Color(0xFFE65100), modifier = Modifier.size(18.dp))
+                        Text(
+                            "Future Reminder — ${selectedDate.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                            color = Color(0xFF212121)
                         )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = itemColor,
-                        selectedLabelColor = Color.White
-                    ),
-                    label = { Text(habit, fontSize = 12.sp) }
-                )
+                    }
+                    Text(
+                        "Future dates cannot have past logs. Set a reminder time and save your note below.",
+                        fontSize = 11.sp,
+                        color = Color(0xFF5D4037)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Time: $reminderTime", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = Color(0xFF212121))
+                        OutlinedButton(
+                            onClick = {
+                                val parts = reminderTime.split(":")
+                                val h = parts.getOrNull(0)?.toIntOrNull() ?: 9
+                                val m = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                                TimePickerDialog(context, { _, hour, minute ->
+                                    reminderTime = String.format("%02d:%02d", hour, minute)
+                                }, h, m, true).show()
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                        ) {
+                            Icon(Icons.Default.Schedule, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Select Time", fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+        } else {
+            // Today / Past Date: Habits + Symptoms (max 4 visible each, with icons)
+            Text(
+                "Log for ${selectedDate.format(DateTimeFormatter.ofPattern("d MMM yyyy"))}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+
+            Text("Habits", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                habitOptions.take(4).forEach { habit ->
+                    val itemColor = getItemColor(habit)
+                    val selected = activeHabits.contains(habit)
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            val updated = if (selected) activeHabits - habit else activeHabits + habit
+                            scope.launch {
+                                dao.saveLog(DailyLog(dateKey, updated.joinToString(","), activeTags.joinToString(","), noteText))
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                getItemIcon(habit),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = if (selected) Color.White else itemColor
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = itemColor,
+                            selectedLabelColor = Color.White
+                        ),
+                        label = { Text(habit, fontSize = 12.sp) }
+                    )
+                }
+            }
+
+            Text("Symptoms / Mood", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                tagOptions.take(4).forEach { tag ->
+                    val itemColor = getItemColor(tag)
+                    val selected = activeTags.contains(tag)
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            val updated = if (selected) activeTags - tag else activeTags + tag
+                            scope.launch {
+                                dao.saveLog(DailyLog(dateKey, activeHabits.joinToString(","), updated.joinToString(","), noteText))
+                            }
+                        },
+                        leadingIcon = {
+                            Icon(
+                                getItemIcon(tag),
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                                tint = if (selected) Color.White else itemColor
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = itemColor,
+                            selectedLabelColor = Color.White
+                        ),
+                        label = { Text(tag, fontSize = 12.sp) }
+                    )
+                }
             }
         }
 
-        // Symptoms / Mood row with color indicators
-        Text("Symptoms / Mood", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            tagOptions.forEach { tag ->
-                val itemColor = getItemColor(tag)
-                val selected = activeTags.contains(tag)
-                FilterChip(
-                    selected = selected,
-                    onClick = {
-                        val updated = if (selected) activeTags - tag else activeTags + tag
-                        scope.launch {
-                            dao.saveLog(DailyLog(dateKey, activeHabits.joinToString(","), updated.joinToString(","), noteText))
-                        }
-                    },
-                    leadingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(if (selected) Color.White else itemColor)
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = itemColor,
-                        selectedLabelColor = Color.White
-                    ),
-                    label = { Text(tag, fontSize = 12.sp) }
-                )
-            }
-        }
-
-        // Flexible note box that fills remaining space without pushing Save off-screen
+        // Daily note box (stays visible for both past/today and future reminders)
         OutlinedTextField(
             value = noteText,
             onValueChange = { noteText = it },
-            label = { Text("Daily note (e.g., had a headache, fasting, running, tired, hiking)", fontSize = 12.sp) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .heightIn(min = 64.dp),
+            label = {
+                Text(
+                    if (isFutureDate) "Reminder note..."
+                    else "Daily note (e.g., had a headache, fasting, running, tired, hiking)",
+                    fontSize = 12.sp
+                )
+            },
+            modifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 60.dp),
             maxLines = 4
         )
 
-        // Pinned Save button
+        // Pinned Save Button
         Button(
             onClick = {
                 scope.launch {
-                    dao.saveLog(DailyLog(dateKey, activeHabits.joinToString(","), activeTags.joinToString(","), noteText))
+                    val savedNote = if (isFutureDate && !noteText.startsWith("[Reminder ")) {
+                        "[Reminder $reminderTime] $noteText".trim()
+                    } else noteText
+                    dao.saveLog(
+                        DailyLog(
+                            dateKey = dateKey,
+                            habitsCsv = if (isFutureDate) "" else activeHabits.joinToString(","),
+                            tagsCsv = if (isFutureDate) "" else activeTags.joinToString(","),
+                            note = savedNote
+                        )
+                    )
+                    noteText = savedNote
                     showSavedBanner = true
                 }
             },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp),
+            modifier = Modifier.fillMaxWidth().height(44.dp),
             shape = RoundedCornerShape(10.dp)
         ) {
             Text(
-                if (showSavedBanner) "Saved!" else "Save Note",
+                when {
+                    showSavedBanner -> "Saved!"
+                    isFutureDate -> "Save Reminder & Note"
+                    else -> "Save Note"
+                },
                 fontWeight = FontWeight.Bold
             )
         }
@@ -550,28 +750,25 @@ fun MonthlySummaryScreen(month: YearMonth, logs: List<DailyLog>) {
         }
         item { Text("Habits", style = MaterialTheme.typography.titleMedium) }
         items(habitCounts.entries.toList()) { (name, count) ->
-            SummaryCard(name, "$count day(s)", getItemColor(name))
+            SummaryCard(name, "$count day(s)", getItemColor(name), getItemIcon(name))
         }
         item { Text("Symptoms & Moods", style = MaterialTheme.typography.titleMedium) }
         items(tagCounts.entries.toList()) { (name, count) ->
-            SummaryCard(name, "$count day(s)", getItemColor(name))
+            SummaryCard(name, "$count day(s)", getItemColor(name), getItemIcon(name))
         }
     }
 }
 
 @Composable
-fun SummaryCard(title: String, value: String, dotColor: Color) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp)
-    ) {
+fun SummaryCard(title: String, value: String, dotColor: Color, icon: ImageVector) {
+    Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(icon, contentDescription = null, tint = dotColor, modifier = Modifier.size(20.dp))
                 Text(title, fontWeight = FontWeight.Medium)
             }
             Text(value, fontWeight = FontWeight.Bold, color = dotColor)
@@ -588,16 +785,14 @@ fun SearchScreen(dao: DailyLogDao, onResultClick: (String) -> Unit) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            label = { Text("Search headache, workout, notes...") },
+            label = { Text("Search headache, workout, reminder, notes...") },
             leadingIcon = { Icon(Icons.Default.Search, null) },
             modifier = Modifier.fillMaxWidth()
         )
         Spacer(Modifier.height(12.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(results) { log ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { onResultClick(log.dateKey) }
-                ) {
+                Card(modifier = Modifier.fillMaxWidth().clickable { onResultClick(log.dateKey) }) {
                     Column(modifier = Modifier.padding(12.dp)) {
                         Text(log.dateKey, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
                         if (log.habitsCsv.isNotBlank()) Text("Habits: ${log.habitsCsv}")
@@ -614,43 +809,139 @@ fun SearchScreen(dao: DailyLogDao, onResultClick: (String) -> Unit) {
 fun SettingsScreen(
     showWeekdays: Boolean,
     onShowWeekdaysChange: (Boolean) -> Unit,
+    showWeekNumbers: Boolean,
+    onShowWeekNumbersChange: (Boolean) -> Unit,
     themeMode: AppThemeMode,
-    onThemeModeChange: (AppThemeMode) -> Unit
+    onThemeModeChange: (AppThemeMode) -> Unit,
+    allHabits: List<String>,
+    visibleHabits: List<String>,
+    onAddHabit: (String) -> Unit,
+    onToggleVisibleHabit: (String) -> Unit,
+    allTags: List<String>,
+    visibleTags: List<String>,
+    onAddTag: (String) -> Unit,
+    onToggleVisibleTag: (String) -> Unit
 ) {
+    var newHabitText by remember { mutableStateOf("") }
+    var newTagText by remember { mutableStateOf("") }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text(
-                "Settings",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold
-            )
+            Text("Settings", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         }
 
-        // Display Options
+        // Calendar Display Toggles
         item {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Show Weekdays", fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Display Days (S M T W T F S) on calendar",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Show Weekdays", fontWeight = FontWeight.SemiBold)
+                            Text("Display Days (S M T W T F S)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = showWeekdays, onCheckedChange = onShowWeekdaysChange)
                     }
-                    Switch(
-                        checked = showWeekdays,
-                        onCheckedChange = onShowWeekdaysChange
-                    )
+                    HorizontalDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Show Week Numbers", fontWeight = FontWeight.SemiBold)
+                            Text("Display W1–W52 next to calendar rows", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = showWeekNumbers, onCheckedChange = onShowWeekNumbersChange)
+                    }
+                }
+            }
+        }
+
+        // Custom Habits Manager (max 4 visible on main screen)
+        item {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Custom Habits (pick up to 4 for main screen)", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newHabitText,
+                            onValueChange = { newHabitText = it },
+                            label = { Text("New habit (e.g., Fasting)") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        Button(onClick = {
+                            if (newHabitText.isNotBlank()) {
+                                onAddHabit(newHabitText)
+                                newHabitText = ""
+                            }
+                        }) { Text("Add") }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        allHabits.forEach { habit ->
+                            val selected = visibleHabits.contains(habit)
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onToggleVisibleHabit(habit) },
+                                leadingIcon = {
+                                    Icon(getItemIcon(habit), null, modifier = Modifier.size(16.dp), tint = if (selected) Color.White else getItemColor(habit))
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = getItemColor(habit),
+                                    selectedLabelColor = Color.White
+                                ),
+                                label = { Text(habit, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Custom Symptoms / Moods Manager (max 4 visible on main screen)
+        item {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Custom Symptoms / Mood (pick up to 4)", fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newTagText,
+                            onValueChange = { newTagText = it },
+                            label = { Text("New mood/symptom") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        Button(onClick = {
+                            if (newTagText.isNotBlank()) {
+                                onAddTag(newTagText)
+                                newTagText = ""
+                            }
+                        }) { Text("Add") }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        allTags.forEach { tag ->
+                            val selected = visibleTags.contains(tag)
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onToggleVisibleTag(tag) },
+                                leadingIcon = {
+                                    Icon(getItemIcon(tag), null, modifier = Modifier.size(16.dp), tint = if (selected) Color.White else getItemColor(tag))
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = getItemColor(tag),
+                                    selectedLabelColor = Color.White
+                                ),
+                                label = { Text(tag, fontSize = 12.sp) }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -679,7 +970,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("About App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("DayPulse — Daily habit, mood & symptom tracker", style = MaterialTheme.typography.bodyMedium)
-                    Text("Version: 1.2", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Version: 1.3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                     Text("Developer: Prem", fontWeight = FontWeight.Medium)
                     Text("ID: prem5588", style = MaterialTheme.typography.bodySmall)
