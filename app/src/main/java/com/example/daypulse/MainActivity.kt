@@ -679,7 +679,7 @@ fun SettingsScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("About App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("DayPulse — Daily habit, mood & symptom tracker", style = MaterialTheme.typography.bodyMedium)
-                    Text("Version: 1.0", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Version: 1.2", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                     Text("Developer: Prem", fontWeight = FontWeight.Medium)
                     Text("ID: prem5588", style = MaterialTheme.typography.bodySmall)
