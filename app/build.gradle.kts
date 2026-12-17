@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.example.daypulse"
-    compileSdk = 35
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.example.daypulse"
