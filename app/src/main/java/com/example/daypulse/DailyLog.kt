@@ -31,6 +31,12 @@ interface DailyLogDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun saveLog(log: DailyLog)
+
+    @Query("SELECT * FROM daily_logs ORDER BY dateKey ASC")
+    suspend fun getAllLogsOnce(): List<DailyLog>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun saveLogs(logs: List<DailyLog>)
 }
 
 @Database(entities = [DailyLog::class], version = 1, exportSchema = false)
