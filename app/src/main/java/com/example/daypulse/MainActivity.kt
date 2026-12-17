@@ -1,16 +1,13 @@
 package com.example.daypulse
-import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.FileProvider
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
+
 import android.app.TimePickerDialog
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,8 +32,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
@@ -348,6 +349,7 @@ fun DayPulseApp(
                     selectedTab = 0
                 }
                 3 -> SettingsScreen(
+                    dao = dao,
                     showWeekdays = showWeekdays,
                     onShowWeekdaysChange = onShowWeekdaysChange,
                     showWeekNumbers = showWeekNumbers,
@@ -595,11 +597,12 @@ fun CalendarLogScreen(
                                     reminderTime = String.format("%02d:%02d", hour, minute)
                                 }, h, m, true).show()
                             },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.Black),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                         ) {
-                            Icon(Icons.Default.Schedule, null, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Default.Schedule, null, modifier = Modifier.size(16.dp), tint = Color.Black)
                             Spacer(Modifier.width(4.dp))
-                            Text("Select Time", fontSize = 12.sp)
+                            Text("Select Time", fontSize = 12.sp, color = Color.Black, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -813,6 +816,7 @@ fun SearchScreen(dao: DailyLogDao, onResultClick: (String) -> Unit) {
 
 @Composable
 fun SettingsScreen(
+    dao: DailyLogDao,
     showWeekdays: Boolean,
     onShowWeekdaysChange: (Boolean) -> Unit,
     showWeekNumbers: Boolean,
@@ -828,8 +832,50 @@ fun SettingsScreen(
     onAddTag: (String) -> Unit,
     onToggleVisibleTag: (String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var backupStatus by remember { mutableStateOf("") }
     var newHabitText by remember { mutableStateOf("") }
     var newTagText by remember { mutableStateOf("") }
+
+    // Export backup to a chosen location
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val json = buildBackupJson(dao.getAllLogsOnce())
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                    backupStatus = "Backup exported successfully!"
+                }.onFailure {
+                    backupStatus = "Export failed: ${it.message}"
+                }
+            }
+        }
+    }
+
+    // Import backup from a JSON file
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching {
+                    val json = context.contentResolver.openInputStream(uri)?.use { input ->
+                        input.bufferedReader().readText()
+                    } ?: ""
+                    val logs = parseBackupJson(json)
+                    dao.saveLogs(logs)
+                    backupStatus = "Imported ${logs.size} log(s) successfully!"
+                }.onFailure {
+                    backupStatus = "Import failed: invalid backup file."
+                }
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -970,13 +1016,77 @@ fun SettingsScreen(
             }
         }
 
+        // Backup & Restore
+        item {
+            Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Backup & Restore", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Export, import, or share your logs as a JSON backup file so you never lose data when changing phones.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { exportLauncher.launch("DayPulse_Backup.json") },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text("Export", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = { importLauncher.launch(arrayOf("application/json", "*/*")) },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text("Import", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    runCatching {
+                                        val json = buildBackupJson(dao.getAllLogsOnce())
+                                        val file = File(context.cacheDir, "DayPulse_Backup.json")
+                                        file.writeText(json, Charsets.UTF_8)
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/json"
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share DayPulse Backup"))
+                                    }.onFailure {
+                                        backupStatus = "Share failed: ${it.message}"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.weight(1f),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                        ) {
+                            Text("Share", fontSize = 12.sp)
+                        }
+                    }
+                    if (backupStatus.isNotBlank()) {
+                        Text(backupStatus, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        }
+
         // About App & Developer Info
         item {
             Card(modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(12.dp)) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("About App", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("DayPulse — Daily habit, mood & symptom tracker", style = MaterialTheme.typography.bodyMedium)
-                    Text("Version: 1.3", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("Version: 1.4", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                     Text("Developer: Prem", fontWeight = FontWeight.Medium)
                     Text("ID: prem5588", style = MaterialTheme.typography.bodySmall)
@@ -992,6 +1102,7 @@ fun SettingsScreen(
                     Text("Privacy Policy", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text(
                         "• Offline-First Storage: All habits, moods, symptoms, and daily notes are stored locally on your device using Room Database.\n" +
+                        "• Backups & Portability: Your backup files are stored locally on your device and can be exported, imported, or shared whenever you choose.\n" +
                         "• No Data Collection: DayPulse does not collect, sell, transmit, or share your personal data with external servers or third parties.\n" +
                         "• User Control: Clearing the app's storage or uninstalling DayPulse permanently removes all saved logs.\n" +
                         "• Support: For questions or feedback, contact prem5588s@gmail.com.",
@@ -1002,4 +1113,35 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+private fun buildBackupJson(logs: List<DailyLog>): String {
+    val array = JSONArray()
+    logs.forEach { log ->
+        val obj = JSONObject().apply {
+            put("dateKey", log.dateKey)
+            put("habitsCsv", log.habitsCsv)
+            put("tagsCsv", log.tagsCsv)
+            put("note", log.note)
+        }
+        array.put(obj)
+    }
+    return array.toString(2)
+}
+
+private fun parseBackupJson(json: String): List<DailyLog> {
+    val array = JSONArray(json)
+    val result = mutableListOf<DailyLog>()
+    for (i in 0 until array.length()) {
+        val obj = array.getJSONObject(i)
+        result.add(
+            DailyLog(
+                dateKey = obj.getString("dateKey"),
+                habitsCsv = obj.optString("habitsCsv", ""),
+                tagsCsv = obj.optString("tagsCsv", ""),
+                note = obj.optString("note", "")
+            )
+        )
+    }
+    return result
 }
