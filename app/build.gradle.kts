@@ -9,7 +9,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.example.daypulse"
+        applicationId = "com.prem.daypulse"
         minSdk = 26
         targetSdk = 36
         versionCode = 4
